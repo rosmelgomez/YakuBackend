@@ -15,7 +15,7 @@ from src.main.dtos.dashboardDto import (
     TelemetriaBombaToggleModel,
     UmbralesUpdateModel,
 )
-from src.main.service import dashboardServ
+from src.main.service import dashboardServ, telemetriaMinutoServ
 
 router = APIRouter(tags=["Dashboard y Control"])
 
@@ -71,6 +71,22 @@ def get_historico_data_endpoint(
     response.headers["Cache-Control"] = "private, max-age=60, stale-while-revalidate=120"
     return dashboardServ.get_historico_data_endpointServ(
         idCultivo=idCultivo, dias=dias, db=db, current_user=current_user
+    )
+
+
+@router.get("/dashboard/telemetria-minuto")
+def get_telemetria_minuto(
+    idCultivo: int,
+    fecha_inicio: date,
+    fecha_fin: date,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user_or_bff),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return telemetriaMinutoServ.obtener_telemetria_minutoServ(
+        idCultivo=idCultivo, fecha_inicio=fecha_inicio, fecha_fin=fecha_fin,
+        db=db, current_user=current_user,
     )
 
 
