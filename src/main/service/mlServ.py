@@ -591,6 +591,7 @@ def ejecutar_entrenamiento_db(
             _make_model,
             build_labels,
             load_training_data,
+            prepare_crop_data,
         )
 
         crop_norm = crop.strip().lower()
@@ -635,7 +636,7 @@ def ejecutar_entrenamiento_db(
                 "Pocos datos en base de datos. Usando dataset predeterminado para el cultivo."
             )
             dataset_path = ML_ROOT / "dataset" / "tomato irrigation dataset.csv"
-            df_clean = load_training_data(dataset_path)
+            df_clean = prepare_crop_data(load_training_data(dataset_path), crop_norm)
         else:
             logger.info(
                 f"Cargados {len(result)} registros de telemetría desde la base de datos."
@@ -686,7 +687,7 @@ def ejecutar_entrenamiento_db(
         )
 
         # 6. Entrenar modelo
-        model = _make_model(algorithm, random_state=42)
+        model = _make_model(algorithm, random_state=42, crop=crop_norm)
         model.fit(X_train, y_train)
 
         importancias_features = None

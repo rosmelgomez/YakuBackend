@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Iterable
 
 import joblib
+import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
@@ -44,8 +45,6 @@ class CropProfile:
     humedad_ambiente_min: float
     temperatura_ambiente_min: float
     temperatura_suelo_min: float
-    # Solo lechuga: bajo este % se riega aunque el clima no lo exija.
-    humedad_suelo_min: float | None = None
 
 
 @dataclass(frozen=True)
@@ -65,9 +64,10 @@ CROP_PROFILES = {
     # humedad_suelo_max en % (0-100), equivalente al umbral original 350/360
     # de la escala cruda del dataset, ya reescalado por load_training_data().
     "tomato": CropProfile(40.0, 65.0, 25.0, 24.0),
-    # La lechuga debe mantenerse en 60-80 % de humedad de suelo: se riega antes de
-    # bajar de 62 %, y ya por debajo de 65 % si el clima aumenta la evaporación.
-    "lettuce": CropProfile(65.0, 60.0, 22.0, 21.0, humedad_suelo_min=62.0),
+    # Lechuga: regla equilibrada "2 de 4". Cada umbral es el valor central del
+    # dataset, así las cuatro variables pesan cerca de 25 %. Es un criterio
+    # experimental: NO garantiza el rango de 60-80 % de humedad que pide la lechuga.
+    "lettuce": CropProfile(45.9, 77.8, 25.65, 23.5),
 }
 
 # Cultivos entrenados con etiqueta real de riego (Irrigation_Need), no con reglas
@@ -247,18 +247,34 @@ def load_training_data(dataset_path: Path) -> pd.DataFrame:
     return data
 
 
+def prepare_crop_data(
+    data: pd.DataFrame, crop: str, random_state: int = 42
+) -> pd.DataFrame:
+    """Ajusta el dataset público antes de etiquetar y entrenar un cultivo.
+
+    En lechuga la temperatura de suelo se SIMULA de forma independiente
+    (uniforme en el rango original). Si siguiera siendo ambiente - 1.5 °C, las
+    dos temperaturas dirían lo mismo y no podrían pesar por separado.
+    """
+    if crop != "lettuce":
+        return data
+    soil = data["temperatura_suelo"]
+    rng = np.random.default_rng(random_state)
+    return data.assign(
+        temperatura_suelo=rng.uniform(soil.min(), soil.max(), len(data))
+    )
+
+
 def build_labels(data: pd.DataFrame, profile: CropProfile, crop: str) -> pd.Series:
     if crop == "lettuce":
-        # Sin ajuste por etapa: la etapa no es una entrada del modelo y el rango
-        # óptimo de la lechuga se mantiene durante todo el cultivo.
-        dry_soil = data["humedad_suelo"] < profile.humedad_suelo_max
-        climatic_demand = (
-            (data["temperatura_ambiente"] > profile.temperatura_ambiente_min)
-            | (data["humedad_ambiente"] < profile.humedad_ambiente_min)
-            | (data["temperatura_suelo"] > profile.temperatura_suelo_min)
+        # Un voto por variable "seca o caliente"; se riega con 2 o más.
+        votes = (
+            (data["humedad_suelo"] < profile.humedad_suelo_max).astype(int)
+            + (data["humedad_ambiente"] < profile.humedad_ambiente_min).astype(int)
+            + (data["temperatura_ambiente"] > profile.temperatura_ambiente_min).astype(int)
+            + (data["temperatura_suelo"] > profile.temperatura_suelo_min).astype(int)
         )
-        below_optimum = data["humedad_suelo"] < (profile.humedad_suelo_min or 0.0)
-        return (below_optimum | (dry_soil & climatic_demand)).astype(int)
+        return (votes >= 2).astype(int)
     else:
         stage_adjustment = (
             data["etapa_crecimiento"]
@@ -276,12 +292,20 @@ def build_labels(data: pd.DataFrame, profile: CropProfile, crop: str) -> pd.Seri
         return (dry_soil & climatic_demand).astype(int)
 
 
-def _make_model(algorithm: str, random_state: int, max_depth: int | None = None):
+def _make_model(
+    algorithm: str,
+    random_state: int,
+    max_depth: int | None = None,
+    crop: str | None = None,
+):
+    # Lechuga: menos variables por corte para repartir el peso entre las cuatro.
+    balanced = crop == "lettuce"
     if algorithm == "rf":
         return RandomForestClassifier(
             n_estimators=200,
             min_samples_leaf=2,
-            max_depth=max_depth,
+            max_depth=6 if balanced else max_depth,
+            max_features=2 if balanced else "sqrt",
             class_weight="balanced",
             random_state=random_state,
             n_jobs=-1,
@@ -289,7 +313,8 @@ def _make_model(algorithm: str, random_state: int, max_depth: int | None = None)
     if algorithm == "xgb":
         return XGBClassifier(
             n_estimators=200,
-            max_depth=5,
+            max_depth=3 if balanced else 5,
+            colsample_bynode=0.25 if balanced else 1.0,
             learning_rate=0.05,
             subsample=0.9,
             colsample_bytree=0.9,
@@ -321,19 +346,20 @@ def train_models(
     for crop in crops:
         if crop not in CROP_PROFILES:
             raise ValueError(f"Cultivo no soportado: {crop}")
-        labels = build_labels(data, CROP_PROFILES[crop], crop)
+        crop_data = prepare_crop_data(data, crop, random_state)
+        labels = build_labels(crop_data, CROP_PROFILES[crop], crop)
         if labels.nunique() != 2:
             raise ValueError(f"Las etiquetas de {crop} no contienen ambas clases")
 
         x_train, x_test, y_train, y_test = train_test_split(
-            data[FEATURES],
+            crop_data[FEATURES],
             labels,
             test_size=test_size,
             random_state=random_state,
             stratify=labels,
         )
         for algorithm in algorithms:
-            model = _make_model(algorithm, random_state)
+            model = _make_model(algorithm, random_state, crop=crop)
             model.fit(x_train, y_train)
             predictions = model.predict(x_test)
             artifact = _artifact_path(output_root, algorithm, crop)

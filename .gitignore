@@ -12,5 +12,5 @@ __pycache__/
 *.py[cod]
 
 # Archivos de base de datos
-src/resources/datos_proyeccion_14_27_sep.sql'
+src/resources/datos_proyeccion_14_27_sep.sql
 src/resources/reparar_asignaciones_27_sep.sql

@@ -26,21 +26,21 @@
     "cultivo": "lettuce",
     "artefacto": "Ramdom Forest\\modelo_riego_lettuce_rf.joblib",
     "muestras": 3000,
-    "positivos": 2027,
+    "positivos": 2081,
     "accuracy": 0.9966666666666667,
-    "precision": 1.0,
-    "recall": 0.9950617283950617,
-    "f1": 0.9975247524752475
+    "precision": 0.9975961538461539,
+    "recall": 0.9975961538461539,
+    "f1": 0.9975961538461539
   },
   {
     "algoritmo": "xgb",
     "cultivo": "lettuce",
     "artefacto": "XGBoost\\modelo_riego_lettuce_xgb.joblib",
     "muestras": 3000,
-    "positivos": 2027,
-    "accuracy": 0.9966666666666667,
-    "precision": 1.0,
-    "recall": 0.9950617283950617,
-    "f1": 0.9975247524752475
+    "positivos": 2081,
+    "accuracy": 0.9983333333333333,
+    "precision": 0.9976019184652278,
+    "recall": 1.0,
+    "f1": 0.9987995198079231
   }
 ]
