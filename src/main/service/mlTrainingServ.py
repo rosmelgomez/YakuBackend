@@ -44,6 +44,8 @@ class CropProfile:
     humedad_ambiente_min: float
     temperatura_ambiente_min: float
     temperatura_suelo_min: float
+    # Solo lechuga: bajo este % se riega aunque el clima no lo exija.
+    humedad_suelo_min: float | None = None
 
 
 @dataclass(frozen=True)
@@ -63,7 +65,9 @@ CROP_PROFILES = {
     # humedad_suelo_max en % (0-100), equivalente al umbral original 350/360
     # de la escala cruda del dataset, ya reescalado por load_training_data().
     "tomato": CropProfile(40.0, 65.0, 25.0, 24.0),
-    "lettuce": CropProfile(41.0, 60.0, 22.0, 21.0),
+    # La lechuga debe mantenerse en 60-80 % de humedad de suelo: se riega antes de
+    # bajar de 62 %, y ya por debajo de 65 % si el clima aumenta la evaporación.
+    "lettuce": CropProfile(65.0, 60.0, 22.0, 21.0, humedad_suelo_min=62.0),
 }
 
 # Cultivos entrenados con etiqueta real de riego (Irrigation_Need), no con reglas
@@ -245,20 +249,16 @@ def load_training_data(dataset_path: Path) -> pd.DataFrame:
 
 def build_labels(data: pd.DataFrame, profile: CropProfile, crop: str) -> pd.Series:
     if crop == "lettuce":
-        stage_adjustment = (
-            data["etapa_crecimiento"]
-            .map({0: -10.0, 1: 0.0, 2: 15.0, 3: -5.0})
-            .fillna(0.0)
-        )
-        dry_soil = data["humedad_suelo"] < (
-            profile.humedad_suelo_max + stage_adjustment
-        )
+        # Sin ajuste por etapa: la etapa no es una entrada del modelo y el rango
+        # óptimo de la lechuga se mantiene durante todo el cultivo.
+        dry_soil = data["humedad_suelo"] < profile.humedad_suelo_max
         climatic_demand = (
             (data["temperatura_ambiente"] > profile.temperatura_ambiente_min)
             | (data["humedad_ambiente"] < profile.humedad_ambiente_min)
             | (data["temperatura_suelo"] > profile.temperatura_suelo_min)
         )
-        return (dry_soil & climatic_demand).astype(int)
+        below_optimum = data["humedad_suelo"] < (profile.humedad_suelo_min or 0.0)
+        return (below_optimum | (dry_soil & climatic_demand)).astype(int)
     else:
         stage_adjustment = (
             data["etapa_crecimiento"]
